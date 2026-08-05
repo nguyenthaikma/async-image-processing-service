@@ -1,0 +1,66 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: imageproc
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 10
+    ports:
+      - "5433:5432" # host-side convenience for psql; api/worker use the in-network "db" hostname
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: ./backend
+    command: ["node", "dist/server.js"]
+    ports:
+      - "3000:3000"
+    environment: &backend-env
+      DATABASE_URL: postgres://postgres:postgres@db:5432/imageproc
+      REDIS_URL: redis://redis:6379
+      UPLOAD_DIR: /data/uploads
+      OUTPUT_DIR: /data/outputs
+      PORT: 3000
+      MAX_FILE_SIZE_BYTES: 20971520
+      THUMBNAIL_MAX_DIMENSION: 512
+      PROCESSING_DELAY_MS: 5000
+      MAX_ATTEMPTS: 3
+      WORKER_CONCURRENCY: 2
+      FAIL_TRIGGER_KEYWORD: fail
+    volumes:
+      - ./data/uploads:/data/uploads
+      - ./data/outputs:/data/outputs
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build: ./backend
+    command: ["node", "dist/worker/index.js"]
+    environment: *backend-env
+    volumes:
+      - ./data/uploads:/data/uploads
+      - ./data/outputs:/data/outputs
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  pgdata:
